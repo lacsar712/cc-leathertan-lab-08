@@ -102,6 +102,52 @@ def page_bundle() -> dict[str, Any]:
     }
 
 
+def truck_dock_light(cert_id: int, ref: str = "") -> dict[str, Any]:
+    """干燥车挂靠灯：唯一绿条件是「三裁齐套 + 正式」。
+
+    空裁证 / 缺裁证一律红灯；绝不再把「有行」当「可装车」。
+    """
+    from services import certs_svc
+    item = certs_svc.get_item(cert_id)
+    if not item:
+        return {"cert_id": cert_id, "ref": ref, "can_load": False,
+                "green": False, "reason": "证不存在"}
+    st = certs_svc.edge_status(cert_id)
+    official = str(item.get("status") or "") in certs_svc.OFFICIAL_STATUS
+    reasons: list[str] = []
+    if not st["complete"]:
+        reasons.append("缺裁边：" + "、".join(certs_svc.EDGE_LABELS[k] for k in st["missing"]))
+    if not official:
+        reasons.append("非正式证")
+    green = st["complete"] and official and st["main_signature_unchanged"]
+    return {
+        "cert_id": cert_id,
+        "ref": ref or item.get("drum_no") or "",
+        "can_load": green,
+        "green": green,
+        "reason": "；".join(reasons),
+        "missing": st["missing"],
+    }
+
+
+def truck_dock_board() -> dict[str, Any]:
+    """干燥挂靠区整板：逐证给出挂靠灯，空裁证不得绿。"""
+    from services import certs_svc
+    rows = []
+    for item in certs_svc.list_items(500):
+        light = truck_dock_light(int(item["id"]), str(item.get("drum_no") or ""))
+        rows.append({
+            "cert_id": int(item["id"]),
+            "cert_no": item.get("cert_no"),
+            "drum_no": item.get("drum_no"),
+            "status": item.get("status"),
+            "green": light["green"],
+            "can_load": light["can_load"],
+            "reason": light["reason"],
+        })
+    return {"title": "干燥挂靠区", "rows": rows}
+
+
 def leathertan_check_01() -> str:
     """值班核对 1：干燥定型与邻工序对照，防止同皮填槽。"""
     s = summarize()

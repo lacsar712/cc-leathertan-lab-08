@@ -8,9 +8,20 @@
     const sum = await LT.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
   }
+  async function loadTruckDock() {
+    const box = document.getElementById("truckdock-box");
+    if (!box) return;
+    const board = await LT.get("/api/dries/truckdock");
+    box.innerHTML = (board.rows || []).map(r =>
+      `<div><span class="chip ${r.green ? "ok" : "warn"}">${r.green ? "可装车" : "禁装"}</span> ` +
+      `<span class="muted">${r.cert_no} · ${r.drum_no} · ${r.status} · ${r.reason || ""}</span></div>`
+    ).join("") || '<p class="muted">暂无证</p>';
+  }
   function bind() {
     LT.wireChrome();
     document.getElementById("btn-refresh").onclick = () => refresh().catch((e) => LT.flash(e, true));
+    const td = document.getElementById("btn-truckdock");
+    if (td) td.onclick = () => loadTruckDock().catch((e) => LT.flash(e, true));
     document.getElementById("action-form").onsubmit = async (e) => {
       e.preventDefault();
       try {
@@ -35,7 +46,7 @@
   function start() {
     bind();
     setTimeout(async () => {
-      try { await LT.boot(title); await refresh(); }
+      try { await LT.boot(title); await refresh(); await loadTruckDock(); }
       catch (e) { LT.flash(e, true); }
     }, 50);
   }

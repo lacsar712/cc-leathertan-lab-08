@@ -21,10 +21,24 @@ def snapshot(ref: str = "") -> dict[str, Any]:
     checks = []
     for k, rows in out.items():
         ok = bool(rows)
+        detail = ("已有记录" if ok else "尚无记录") + (f" · 引用={ref}" if ref else "")
+        # 第三枚假绿修复：certs 检查不能只看「有行」，缺裁草稿件必须点亮总闸红灯。
+        if k == "certs" and ok:
+            from services import certs_svc
+            bad = []
+            for r in out["certs"]:
+                st = certs_svc.edge_status(int(r["id"]))
+                if not st["complete"]:
+                    bad.append(int(r["id"]))
+            if bad:
+                ok = False
+                detail = "缺裁证未齐套 · id=" + ",".join(str(i) for i in bad) + (
+                    f" · 引用={ref}" if ref else ""
+                )
         checks.append({
             "title": k,
             "ok": ok,
-            "detail": ("已有记录" if ok else "尚无记录") + (f" · 引用={ref}" if ref else ""),
+            "detail": detail,
         })
     from services.rules import rules_bundle
     return {

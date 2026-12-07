@@ -129,6 +129,80 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
             return json_bytes({"error": "未登录"}, 401) + (None, None, None)
         return json_bytes(gate.board()) + (None, None, None)
 
+    # ---- cert edges / badge / lift surfaces (甲+乙 three-cut gate) ----
+    certs = import_module("services.certs_svc")
+    if method == "GET" and path == "/api/certs/issue-list":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        return json_bytes({"items": certs.issue_list()}) + (None, None, None)
+    if method == "GET" and path == "/api/certs/policy/verification":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        return json_bytes(certs.verification_policy()) + (None, None, None)
+    if method == "GET" and path == "/api/dries/truckdock":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        dries = import_module("services.dries_svc")
+        return json_bytes(dries.truck_dock_board()) + (None, None, None)
+    if path.startswith("/api/certs/") and "/" in path[len("/api/certs/"):]:
+        rest = path[len("/api/certs/"):].strip("/").split("/")
+        try:
+            cert_id = int(rest[0])
+        except Exception:
+            cert_id = None
+        tail = rest[1] if len(rest) > 1 else ""
+        if cert_id is not None:
+            try:
+                if method == "GET" and tail == "badge":
+                    require_login(req)
+                    return json_bytes(certs.cert_badge(cert_id)) + (None, None, None)
+                if method == "GET" and tail == "edges":
+                    require_login(req)
+                    return json_bytes(certs.edge_status(cert_id)) + (None, None, None)
+                if method == "GET" and tail == "appendix":
+                    require_login(req)
+                    return json_bytes(certs.edge_appendix(cert_id)) + (None, None, None)
+                if method == "GET" and tail == "cross":
+                    require_login(req)
+                    return json_bytes(certs.cross_check(cert_id)) + (None, None, None)
+                if method == "GET" and tail == "lift-ledger":
+                    require_login(req)
+                    return json_bytes({"items": certs.lift_ledger(cert_id)}) + (None, None, None)
+                if method == "GET" and tail == "read":
+                    require_login(req)
+                    mode = req.query.get("mode") or "formal"
+                    return json_bytes(certs.read_cert(cert_id, mode)) + (None, None, None)
+                if method == "POST" and tail == "edges":
+                    u = require_write(req)
+                    item = certs.record_edges(cert_id, body or {}, u["username"])
+                    return json_bytes({"edges": item}) + (None, None, None)
+                if method == "POST" and tail == "lift":
+                    u = require_write(req)
+                    b = body or {}
+                    res = certs.lift_cert(
+                        cert_id, str(b.get("ref") or ""), u["username"],
+                        str(b.get("session") or ""), str(b.get("form") or ""),
+                    )
+                    return json_bytes(res, 200 if res.get("ok") else 400) + (None, None, None)
+                if method == "POST" and tail == "materialize":
+                    u = require_write(req)
+                    b = body or {}
+                    res = certs.materialize_shadow(
+                        cert_id, str(b.get("ref") or ""), u["username"],
+                        str(b.get("session") or ""),
+                    )
+                    return json_bytes(res) + (None, None, None)
+            except PermissionError as e:
+                return json_bytes({"error": str(e)}, 403) + (None, None, None)
+            except ValueError as e:
+                return json_bytes({"error": str(e)}, 400) + (None, None, None)
+
     from services import API_MAP
     for slug, modname in API_MAP.items():
         base = f"/api/{slug}"

@@ -5,8 +5,18 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-DATA = Path(os.environ.get("LEATHERTAN_DATA") or "/data")
-DB_PATH = DATA / "leathertan.sqlite3"
+def data_dir() -> Path:
+    """Resolved on every call so tests/processes can point at a temp store."""
+    return Path(os.environ.get("LEATHERTAN_DATA") or "/data")
+
+
+def db_path() -> Path:
+    return data_dir() / "leathertan.sqlite3"
+
+
+# Backwards-compatible module constants (snapshot at import time).
+DATA = data_dir()
+DB_PATH = db_path()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS raw_hide(
@@ -97,6 +107,41 @@ CREATE TABLE IF NOT EXISTS tan_cert(
   created_at TEXT,
   updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS cert_edge(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cert_id INTEGER NOT NULL,
+  ref TEXT,
+  chrome_slot TEXT,            -- 铬滴定摘要边
+  pickle_slot TEXT,            -- 浸酸封口令边
+  dry_slot TEXT,               -- 干燥含水裁边
+  outbound INTEGER NOT NULL DEFAULT 0,        -- 外发集合
+  main_signature_unchanged INTEGER NOT NULL DEFAULT 1,
+  actor TEXT,
+  created_at TEXT,
+  updated_at TEXT,
+  UNIQUE(cert_id)
+);
+CREATE TABLE IF NOT EXISTS cert_shadow(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cert_id INTEGER NOT NULL,
+  ref TEXT,
+  intent TEXT,                 -- 抬证心愿
+  state TEXT NOT NULL,         -- pending / materialized / empty / history
+  box_ref TEXT,                -- 旁路账册物化证匣意图
+  actor TEXT,
+  session TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS cert_lift(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cert_id INTEGER NOT NULL,
+  ref TEXT NOT NULL,
+  form TEXT,
+  actor TEXT,
+  session TEXT,
+  created_at TEXT,
+  UNIQUE(ref)                  -- 同卷抬证只留一笔
+);
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT UNIQUE NOT NULL,
@@ -114,10 +159,29 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
-def connect() -> sqlite3.Connection:
-    DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+def connect(timeout: float = 15.0) -> sqlite3.Connection:
+    d = data_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path(), timeout=timeout)
     conn.row_factory = sqlite3.Row
+    # WAL + NORMAL keeps DDL fast on slow (WSL / bind-mount) filesystems while
+    # still giving readers snapshot isolation and writers a single lock.
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+    except sqlite3.OperationalError:
+        pass
+    return conn
+
+
+def immediate_transaction(conn: sqlite3.Connection):
+    """BEGIN IMMEDIATE serialises writers across connections/processes.
+
+    Used by write gates that must be check-then-insert safe (e.g. cert lift
+    contention: two terminals grabbing the same roll leaves exactly one entry).
+    """
+    conn.isolation_level = None  # autocommit; we drive BEGIN/COMMIT ourselves
+    conn.execute("BEGIN IMMEDIATE")
     return conn
 
 

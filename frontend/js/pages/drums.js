@@ -8,9 +8,22 @@
     const sum = await LT.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
   }
+  async function loadTanGate() {
+    const box = document.getElementById("tangate-box");
+    if (!box) return;
+    const ref = document.getElementById("cross-ref") ? document.getElementById("cross-ref").value.trim() : "";
+    const snap = await LT.get("/api/gate/snapshot?ref=" + encodeURIComponent(ref));
+    const checks = (snap.readiness && snap.readiness.checks) || [];
+    box.innerHTML = checks.map(c =>
+      `<div><span class="chip ${c.ok ? "ok" : "warn"}">${c.title}: ${c.ok ? "可继续" : "阻断"}</span> ` +
+      `<span class="muted">${c.detail}</span></div>`
+    ).join("");
+  }
   function bind() {
     LT.wireChrome();
     document.getElementById("btn-refresh").onclick = () => refresh().catch((e) => LT.flash(e, true));
+    const tg = document.getElementById("btn-tangate");
+    if (tg) tg.onclick = () => loadTanGate().catch((e) => LT.flash(e, true));
     document.getElementById("action-form").onsubmit = async (e) => {
       e.preventDefault();
       try {
@@ -35,7 +48,7 @@
   function start() {
     bind();
     setTimeout(async () => {
-      try { await LT.boot(title); await refresh(); }
+      try { await LT.boot(title); await refresh(); await loadTanGate(); }
       catch (e) { LT.flash(e, true); }
     }, 50);
   }
